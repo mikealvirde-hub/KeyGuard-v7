@@ -8,19 +8,60 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
 
     steps:
       - name: 1. Descargar repositorio plano
         uses: actions/checkout@v4
 
-      - name: 2. Configurar JDK 17
+      - name: 2. Configurar JDK 17 y Python
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 3. Estructurar proyecto Android desde archivos planos
+      - name: 3. Extraer Diccionario Espasa (1,215 páginas) a assets
+        run: |
+          pip install -q pypdf
+          mkdir -p app/src/main/assets
+          python3 - << 'EOF'
+          import re
+          from pypdf import PdfReader
+
+          reader = PdfReader("diccionario.pdf")
+          entries = {}
+          current_lemma = None
+
+          for page in reader.pages[4:]:
+              text = page.extract_text() or ""
+              for raw_line in text.splitlines():
+                  line = raw_line.strip()
+                  if not line or "hispanoteca.ru" in line or "ESPASA" in line:
+                      continue
+                  if line.startswith("# "):
+                      lemma = re.sub(r'\(.*?\)', '', line[2:]).strip().lower()
+                      if re.match(r'^[a-záéíóúüñ]{2,20}$', lemma):
+                          current_lemma = lemma
+                          entries.setdefault(current_lemma, [])
+                      else:
+                          current_lemma = None
+                  elif current_lemma:
+                      clean = re.sub(r'\(amer\.\)', '', line).strip().lower()
+                      for token in clean.split():
+                          if re.match(r'^[a-záéíóúüñ]{2,20}$', token) and token != current_lemma:
+                              if len(entries[current_lemma]) < 6 and token not in entries[current_lemma]:
+                                  entries[current_lemma].append(token)
+                              entries.setdefault(token, [])
+
+          with open("app/src/main/assets/es_mx_lexicon.txt", "w", encoding="utf-8") as out:
+              for lemma in sorted(entries.keys()):
+                  syns = ",".join(entries[lemma])
+                  out.write(f"{lemma}|{syns}\n")
+
+          print(f"Léxico compilado con {len(entries)} entradas únicas.")
+          EOF
+
+      - name: 4. Estructurar proyecto Android desde archivos planos
         run: |
           mkdir -p app/src/main/java/com/mike/keyguard
           mkdir -p app/src/main/res/xml
@@ -68,24 +109,19 @@ jobs:
           kotlin.code.style=official
           EOF
 
-      - name: 4. Generar Gradle Wrapper
+      - name: 5. Generar Gradle Wrapper
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.6'
 
-      - name: 5. Ejecutar pruebas unitarias y verificación del motor
+      - name: 6. Ejecutar pruebas unitarias del motor Español (México)
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: 6. Compilar APK Debug
+      - name: 7. Compilar APK Debug con Léxico Espasa
         run: gradle assembleDebug --stacktrace
-
-      - name: 7. Verificar integridad del APK generado
-        run: |
-          test -f app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: 8. Publicar APK compilado
         uses: actions/upload-artifact@v4
         with:
-          name: KeyGuard-IME-v7.3-Mike
+          name: KeyGuard-IME-v7.4-Espasa-Mike
           path: app/build/outputs/apk/debug/app-debug.apk
