@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.mike.keyguard.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:icon="@drawable/ic_launcher"
+        android:imeSubtypeLocale="es_MX"
+        android:imeSubtypeMode="keyboard"
+        android:label="Español (México) - KeyGuard" />
+</input-method>
