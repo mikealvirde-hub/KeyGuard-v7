@@ -24,6 +24,7 @@ class TurboKeyboardView @JvmOverloads constructor(
         fun onCommitText(text: String)
         fun onSpacePressed()
         fun onBackspacePressed()
+        fun onBackspaceWordPressed()
         fun onEnterPressed()
         fun onSuggestionPicked(word: String)
         fun onUndoCorrection()
@@ -60,7 +61,7 @@ class TurboKeyboardView @JvmOverloads constructor(
     private val vault = SecureLocalVault(context)
     private val density = resources.displayMetrics.density
 
-    private var layoutMode = "abc"
+    private var layoutMode = "abc" // "abc", "sym1", "sym2", "numpad"
     var shiftMode = 1
         set(value) {
             field = value
@@ -89,6 +90,7 @@ class TurboKeyboardView @JvmOverloads constructor(
     private val popupRect = RectF()
     private var longPressRunnable: Runnable? = null
     private var backspaceRepeatRunnable: Runnable? = null
+    private var backspaceHoldStartMs = 0L
 
     private var spaceStartX = 0f
     private var spaceDragged = false
@@ -127,6 +129,14 @@ class TurboKeyboardView @JvmOverloads constructor(
         rebuildKeys()
     }
 
+    fun setLayoutMode(mode: String) {
+        if (layoutMode != mode) {
+            layoutMode = mode
+            rebuildKeys()
+            invalidate()
+        }
+    }
+
     fun refreshFromVault() {
         rebuildKeys()
         requestLayout()
@@ -151,6 +161,36 @@ class TurboKeyboardView @JvmOverloads constructor(
 
     private fun rebuildKeys() {
         rows = when (layoutMode) {
+            "numpad" -> listOf(
+                listOf(
+                    KeySpec("-", "-", weight = 1f, isMod = true),
+                    KeySpec("1", "1", weight = 1.6f),
+                    KeySpec("2", "2", subHint = "ABC", weight = 1.6f),
+                    KeySpec("3", "3", subHint = "DEF", weight = 1.6f),
+                    KeySpec("⌫", "ACTION_BACKSPACE", weight = 1.2f, isMod = true)
+                ),
+                listOf(
+                    KeySpec(".", ".", weight = 1f, isMod = true),
+                    KeySpec("4", "4", subHint = "GHI", weight = 1.6f),
+                    KeySpec("5", "5", subHint = "JKL", weight = 1.6f),
+                    KeySpec("6", "6", subHint = "MNO", weight = 1.6f),
+                    KeySpec("Espacio", "ACTION_SPACE", weight = 1.2f, isMod = true, isSpace = true)
+                ),
+                listOf(
+                    KeySpec(",", ",", weight = 1f, isMod = true),
+                    KeySpec("7", "7", subHint = "PQRS", weight = 1.6f),
+                    KeySpec("8", "8", subHint = "TUV", weight = 1.6f),
+                    KeySpec("9", "9", subHint = "WXYZ", weight = 1.6f),
+                    KeySpec("?123", "ACTION_SYM1", weight = 1.2f, isMod = true)
+                ),
+                listOf(
+                    KeySpec("ABC", "ACTION_ABC", weight = 1f, isMod = true),
+                    KeySpec("*", "*", weight = 1.6f, isMod = true),
+                    KeySpec("0", "0", subHint = "+", weight = 1.6f),
+                    KeySpec("#", "#", weight = 1.6f, isMod = true),
+                    KeySpec("↵", "ACTION_ENTER", weight = 1.2f, isAccent = true)
+                )
+            )
             "sym1" -> listOf(
                 listOf("1","2","3","4","5","6","7","8","9","0").map { KeySpec(it, it) },
                 listOf("@","#","$","_","&","-","+","(",")","/").map { KeySpec(it, it) },
@@ -160,7 +200,7 @@ class TurboKeyboardView @JvmOverloads constructor(
                 listOf(
                     KeySpec("ABC", "ACTION_ABC", weight = 1.35f, isMod = true),
                     KeySpec(",", ",", isMod = true),
-                    KeySpec("12/34", "ACTION_SYM2", isMod = true),
+                    KeySpec("12/34", "ACTION_NUMPAD", isMod = true),
                     KeySpec("Mike🐻", "ACTION_SPACE", weight = 4.6f, isSpace = true),
                     KeySpec(".", ".", isMod = true),
                     KeySpec("↵", "ACTION_ENTER", weight = 1.45f, isAccent = true)
@@ -315,6 +355,7 @@ class TurboKeyboardView @JvmOverloads constructor(
                 paintText.textSize = when {
                     k.isSpace -> 13f * density
                     k.isMod -> 14.5f * density
+                    layoutMode == "numpad" -> 22f * density
                     else -> 20f * density
                 }
                 val textY = k.rect.centerY() - (paintText.descent() + paintText.ascent()) / 2f
@@ -411,7 +452,8 @@ class TurboKeyboardView @JvmOverloads constructor(
 
                 val key = findNearestKey(x, y) ?: return true
                 val now = System.currentTimeMillis()
-                if (key.code == lastTriggerCode && (now - lastTriggerTime) < 42L) return true
+                // Bloqueo anti-rebote reducido a 32 ms para mayor fluidez táctil sin doble letra
+                if (key.code == lastTriggerCode && (now - lastTriggerTime) < 32L) return true
                 lastTriggerCode = key.code
                 lastTriggerTime = now
 
@@ -432,22 +474,14 @@ class TurboKeyboardView @JvmOverloads constructor(
                     "ACTION_SHIFT" -> {
                         shiftMode = (shiftMode + 1) % 3
                     }
-                    "ACTION_SYM1" -> {
-                        layoutMode = "sym1"
-                        rebuildKeys()
-                    }
-                    "ACTION_SYM2" -> {
-                        layoutMode = "sym2"
-                        rebuildKeys()
-                    }
-                    "ACTION_ABC" -> {
-                        layoutMode = "abc"
-                        rebuildKeys()
-                    }
+                    "ACTION_SYM1" -> setLayoutMode("sym1")
+                    "ACTION_SYM2" -> setLayoutMode("sym2")
+                    "ACTION_NUMPAD" -> setLayoutMode("numpad")
+                    "ACTION_ABC" -> setLayoutMode("abc")
                     "ACTION_ENTER" -> listener?.onEnterPressed()
                     "ACTION_EMOJI" -> listener?.onCommitText("😊")
                     else -> {
-                        val opts = longPressMap[key.code.lowercase()]
+                        val opts = if (layoutMode == "numpad") null else longPressMap[key.code.lowercase()]
                         if (!opts.isNullOrEmpty()) {
                             val cased = opts.map { ch ->
                                 if (key.code[0].isUpperCase() && ch[0].isLetter()) ch.uppercase() else ch
@@ -499,7 +533,7 @@ class TurboKeyboardView @JvmOverloads constructor(
                 if (released != null) {
                     if (released.code == "ACTION_SPACE") {
                         if (!spaceDragged) listener?.onSpacePressed()
-                    } else if (!released.code.startsWith("ACTION_") && longPressMap.containsKey(released.code.lowercase())) {
+                    } else if (!released.code.startsWith("ACTION_") && layoutMode != "numpad" && longPressMap.containsKey(released.code.lowercase())) {
                         if (popupOptions.isNotEmpty()) {
                             val chosen = popupOptions[popupSelectedIndex]
                             popupOptions = emptyList()
@@ -537,16 +571,26 @@ class TurboKeyboardView @JvmOverloads constructor(
 
     private fun startBackspaceRepeat() {
         backspaceRepeatRunnable?.let { handler.removeCallbacks(it) }
+        backspaceHoldStartMs = System.currentTimeMillis()
         val r = object : Runnable {
             override fun run() {
                 if (pressedKey?.code == "ACTION_BACKSPACE") {
-                    listener?.onBackspacePressed()
-                    handler.postDelayed(this, 65L)
+                    val elapsed = System.currentTimeMillis() - backspaceHoldStartMs
+                    if (elapsed > 900L && layoutMode != "numpad") {
+                        // Modo turbo tras 0.9s: borra palabra por palabra completa estilo Gboard
+                        listener?.onBackspaceWordPressed()
+                        handler.postDelayed(this, 85L)
+                    } else {
+                        // Repetición rápida de 35 ms por carácter (~28 caracteres/segundo)
+                        listener?.onBackspacePressed()
+                        handler.postDelayed(this, 35L)
+                    }
                 }
             }
         }
         backspaceRepeatRunnable = r
-        handler.postDelayed(r, 260L)
+        // Arranque rápido a los 180 ms de mantener presionado
+        handler.postDelayed(r, 180L)
     }
 
     private fun cancelTimers() {
