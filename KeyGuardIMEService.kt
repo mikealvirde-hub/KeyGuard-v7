@@ -72,12 +72,27 @@ class KeyGuardIMEService : InputMethodService(), TurboKeyboardView.Listener {
         keyboardView.refreshFromVault()
         lastAutoCorrection = null
 
-        val variation = (info?.inputType ?: 0) and InputType.TYPE_MASK_VARIATION
+        val rawType = info?.inputType ?: 0
+        val inputClass = rawType and InputType.TYPE_MASK_CLASS
+        val variation = rawType and InputType.TYPE_MASK_VARIATION
+
         isPasswordField = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
                 variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                (inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
 
-        updateAutoCapitalization()
+        // Cambio automático a teclado numérico para bancos, NIP, teléfonos y códigos OTP
+        val isNumericInput = inputClass == InputType.TYPE_CLASS_NUMBER ||
+                inputClass == InputType.TYPE_CLASS_PHONE ||
+                inputClass == InputType.TYPE_CLASS_DATETIME
+
+        if (isNumericInput) {
+            keyboardView.setLayoutMode("numpad")
+        } else {
+            keyboardView.setLayoutMode("abc")
+            updateAutoCapitalization()
+        }
+
         refreshSuggestions()
     }
 
@@ -189,6 +204,28 @@ class KeyGuardIMEService : InputMethodService(), TurboKeyboardView.Listener {
         } else {
             ic.deleteSurroundingText(1, 0)
         }
+        updateAutoCapitalization()
+        refreshSuggestions()
+    }
+
+    override fun onBackspaceWordPressed() {
+        val ic = currentInputConnection ?: return
+        lastAutoCorrection = null
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+            updateAutoCapitalization()
+            refreshSuggestions()
+            return
+        }
+        val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: ""
+        if (before.isEmpty()) return
+
+        var idx = before.length
+        while (idx > 0 && before[idx - 1].isWhitespace()) idx--
+        while (idx > 0 && !before[idx - 1].isWhitespace()) idx--
+        val deleteCount = (before.length - idx).coerceAtLeast(1)
+        ic.deleteSurroundingText(deleteCount, 0)
         updateAutoCapitalization()
         refreshSuggestions()
     }
